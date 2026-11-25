@@ -26,10 +26,15 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnCerrar) btnCerrar.addEventListener('click', cerrarModal);
     if (btnCancelar) btnCancelar.addEventListener('click', cerrarModal);
 
-    // 1. Cargar y renderizar posts guardados en IndexedDB al abrir la app
+    // 1. Cargar respaldo local desde IndexedDB (instantáneo y 100% offline)
     cargarYRenderizarPosts();
 
-    // 2. Escuchar la creación de nuevos elementos
+    // 2. Activar escucha en TIEMPO REAL desde Cloud Firestore
+    if (typeof dbFirestore !== 'undefined') {
+        escucharPostsEnTiempoReal();
+    }
+
+    // 3. Escuchar la creación de nuevos elementos
     if (formulario) {
         formulario.addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -37,7 +42,6 @@ document.addEventListener('DOMContentLoaded', () => {
             const textoInput = document.getElementById('input-contenido').value;
             if (!textoInput.trim()) return;
 
-            // Objeto nuevo con ID único basado en timestamp
             const nuevoPost = {
                 id: Date.now().toString(),
                 autor: 'Jair Prieto',
@@ -45,32 +49,112 @@ document.addEventListener('DOMContentLoaded', () => {
                 fecha: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
             };
 
-            // Guardamos en IndexedDB (Funciona 100% Offline)
+            // Guardamos en IndexedDB (Respaldo local offline)
             await guardarPost(nuevoPost);
 
-            // Limpiamos el formulario, cerramos modal y actualizamos pantalla
+            // Limpiamos el formulario, cerramos modal y actualizamos pantalla local
             formulario.reset();
             cerrarModal();
             await cargarYRenderizarPosts();
+
+            // Si hay internet, guardamos directo en Cloud Firestore; si no, usamos Background Sync
+            if (navigator.onLine && typeof dbFirestore !== 'undefined') {
+                try {
+                    await guardarPostEnFirebase(nuevoPost);
+                } catch (err) {
+                    console.warn('[Firestore] Falló el envío directo, enviando a cola sync-posts...');
+                    await registrarBackgroundSync(nuevoPost);
+                }
+            } else {
+                await registrarBackgroundSync(nuevoPost);
+            }
         });
     }
 });
 
-// Función para leer desde IndexedDB y pintar en la pantalla
-async function cargarYRenderizarPosts() {
+// Registrar tarea en SyncManager y guardar en cola temporal sync-posts
+async function registrarBackgroundSync(post) {
+    if ('serviceWorker' in navigator && 'SyncManager' in window) {
+        try {
+            await guardarPostEnColaSync(post);
+            const registration = await navigator.serviceWorker.ready;
+            await registration.sync.register('sync-posts-tag');
+            console.log('[App] Tarea Background Sync registrada: sync-posts-tag');
+        } catch (error) {
+            console.error('[App] Error al registrar Background Sync:', error);
+        }
+    } else {
+        console.warn('[App] SyncManager no soportado en este navegador.');
+    }
+}
+
+// ============================================================================
+// OPERACIONES EN CLOUD FIRESTORE (REMOTO)
+// ============================================================================
+
+async function guardarPostEnFirebase(post) {
+    try {
+        const docRef = await dbFirestore.collection('posts').add({
+            autor: post.autor,
+            contenido: post.contenido,
+            fecha: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        console.log('[Firestore] Documento guardado con ID:', docRef.id);
+        return docRef.id;
+    } catch (error) {
+        console.error('[Firestore] Error al guardar en la nube:', error);
+        throw error;
+    }
+}
+
+function escucharPostsEnTiempoReal() {
+    dbFirestore.collection('posts')
+        .orderBy('fecha', 'desc')
+        .onSnapshot(snapshot => {
+            console.log('[Firestore] Cambio detectado en la nube. Actualizando feed...');
+            const postsRemotos = [];
+            snapshot.forEach(doc => {
+                const data = doc.data();
+                let horaFormateada = 'Ahora';
+                if (data.fecha && typeof data.fecha.toDate === 'function') {
+                    horaFormateada = data.fecha.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                } else if (typeof data.fecha === 'string') {
+                    horaFormateada = data.fecha;
+                }
+
+                postsRemotos.push({
+                    id: doc.id,
+                    autor: data.autor || 'Usuario',
+                    contenido: data.contenido || '',
+                    fecha: horaFormateada,
+                    esRemoto: true
+                });
+            });
+
+            if (postsRemotos.length > 0) {
+                renderizarFeed(postsRemotos);
+            }
+        }, error => {
+            console.warn('[Firestore] Error en snapshot listener:', error);
+        });
+}
+
+// ============================================================================
+// RENDERIZADO CSR Y PERSISTENCIA LOCAL (INDEXEDDB)
+// ============================================================================
+
+function renderizarFeed(posts) {
     const feedContainer = document.getElementById('feed');
     if (!feedContainer) return;
 
-    const posts = await obtenerPosts();
     feedContainer.innerHTML = '';
 
     if (posts.length === 0) {
-        feedContainer.innerHTML = '<p class="text-center text-gray-500 py-8 text-sm">No hay publicaciones locales. Toca el botón azul para agregar una.</p>';
+        feedContainer.innerHTML = '<p class="text-center text-gray-500 py-8 text-sm">No hay publicaciones aún. Toca el botón azul para agregar una.</p>';
         return;
     }
 
-    // Pintamos los registros guardados (los más recientes arriba)
-    posts.reverse().forEach(post => {
+    posts.forEach(post => {
         feedContainer.innerHTML += `
             <article class="bg-white p-4 rounded-lg shadow mb-4 flex justify-between items-start">
                 <div>
@@ -80,7 +164,7 @@ async function cargarYRenderizarPosts() {
                     </div>
                     <p class="text-gray-700 text-sm">${post.contenido}</p>
                 </div>
-                <button onclick="borrarPostHandler('${post.id}')" class="text-red-500 hover:text-red-700 text-xs p-1" title="Eliminar">
+                <button onclick="borrarPostHandler('${post.id}', ${Boolean(post.esRemoto)})" class="text-red-500 hover:text-red-700 text-xs p-1" title="Eliminar">
                     <i class="fa-solid fa-trash"></i>
                 </button>
             </article>
@@ -88,8 +172,21 @@ async function cargarYRenderizarPosts() {
     });
 }
 
-// Handler global para eliminar un registro
-async function borrarPostHandler(id) {
-    await eliminarPost(id);
-    await cargarYRenderizarPosts();
+async function cargarYRenderizarPosts() {
+    const posts = await obtenerPosts();
+    renderizarFeed([...posts].reverse());
+}
+
+async function borrarPostHandler(id, esRemoto = false) {
+    if (esRemoto && typeof dbFirestore !== 'undefined') {
+        try {
+            await dbFirestore.collection('posts').doc(id).delete();
+            console.log('[Firestore] Documento eliminado de la nube:', id);
+        } catch (error) {
+            console.error('[Firestore] Error al eliminar en la nube:', error);
+        }
+    } else {
+        await eliminarPost(id);
+        await cargarYRenderizarPosts();
+    }
 }

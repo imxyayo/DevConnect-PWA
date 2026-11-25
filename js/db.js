@@ -1,12 +1,17 @@
 const DB_NAME = 'devconnect-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = 'posts';
+const SYNC_STORE_NAME = 'sync-posts';
 
 // Inicialización de la Base de Datos
 const dbPromise = idb.openDB(DB_NAME, DB_VERSION, {
     upgrade(db) {
         if (!db.objectStoreNames.contains(STORE_NAME)) {
             db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+        }
+        // Object Store temporal para cola de Background Sync
+        if (!db.objectStoreNames.contains(SYNC_STORE_NAME)) {
+            db.createObjectStore(SYNC_STORE_NAME, { keyPath: 'id' });
         }
     }
 });
@@ -35,7 +40,17 @@ async function eliminarPost(id) {
     console.log('[DB] Post eliminado de IndexedDB:', id);
 }
 
+// Guardar un post pendiente en la cola de sincronización temporal
+async function guardarPostEnColaSync(post) {
+    const db = await dbPromise;
+    const tx = db.transaction(SYNC_STORE_NAME, 'readwrite');
+    await tx.objectStore(SYNC_STORE_NAME).put(post);
+    await tx.done;
+    console.log('[DB] Post encolado en sync-posts:', post.id);
+}
+
 // Permitir ejecución manual desde consola
 window.guardarPost = guardarPost;
 window.obtenerPosts = obtenerPosts;
 window.eliminarPost = eliminarPost;
+window.guardarPostEnColaSync = guardarPostEnColaSync;

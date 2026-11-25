@@ -13,6 +13,13 @@
     <link rel="icon" type="image/png" sizes="192x192" href="./images/icon-192x192.png">
     <link rel="apple-touch-icon" href="./images/icon-192x192.png">
 
+    <!-- SDK de Firebase App (Obligatorio) -->
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+
+<!-- SDK de Cloud Firestore (Base de datos) -->
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+
+
     <!-- Librería idb ligera -->
     <script src="https://cdn.jsdelivr.net/npm/idb@7/build/umd.js"></script>
 
@@ -80,6 +87,7 @@
     </nav>
 
     <!-- Scripts de la Base de Datos y Lógica -->
+     <script src="./js/firebase-config.js"></script>
     <script src="./js/db.js"></script>
     <script src="./js/app.js"></script>
 </body>
