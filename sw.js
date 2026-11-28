@@ -1,9 +1,8 @@
-// sw.js - Service Worker con precaché del App Shell, Cache First y Background Sync
-
 importScripts('https://cdn.jsdelivr.net/npm/idb@7/build/umd.js');
 
-const CACHE_NAME = 'devconnect-shell-v4';
-const FIRESTORE_ENDPOINT = 'https://firestore.googleapis.com/v1/projects/devconnect-pwa-e6814/databases/(default)/documents/posts';
+const CACHE_NAME = 'devconnect-shell-v5';
+const FIREBASE_PROJECT_ID = 'devconnect-pwa-e6814';
+const FIRESTORE_URL = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/posts`;
 
 const STATIC_ASSETS = [
     './',
@@ -20,39 +19,25 @@ const STATIC_ASSETS = [
 
 // INSTALL: Precaché de recursos
 self.addEventListener('install', event => {
-    console.log('SW: Guardando recursos estáticos en la caché...');
-
     event.waitUntil(
         caches.open(CACHE_NAME)
-            .then(cache => {
-                console.log('SW: Caché abierta:', CACHE_NAME);
-                return cache.addAll(STATIC_ASSETS);
-            })
-            .then(() => {
-                console.log('SW: App Shell almacenado completo.');
-                return self.skipWaiting();
-            })
-            .catch(err => {
-                console.error('SW: Falló el precaché:', err);
-                throw err;
-            })
+            .then(cache => cache.addAll(STATIC_ASSETS))
+            .then(() => self.skipWaiting())
     );
 });
 
-// ACTIVATE: Limpiar cachés antiguas y tomar control inmediatamente
+// ACTIVATE: Limpiar cachés antiguas y tomar control
 self.addEventListener('activate', event => {
-    console.log('SW: Activado y listo.');
     event.waitUntil(
         caches.keys().then(keys => {
             return Promise.all(
-                keys.filter(key => key !== CACHE_NAME)
-                    .map(key => caches.delete(key))
+                keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key))
             );
         }).then(() => self.clients.claim())
     );
 });
 
-// FETCH: Estrategia Cache First (ignorando tráfico de Firebase y peticiones POST)
+// FETCH: Estrategia Cache First
 self.addEventListener('fetch', event => {
     if (
         event.request.method !== 'GET' ||
@@ -65,39 +50,29 @@ self.addEventListener('fetch', event => {
 
     event.respondWith(
         caches.match(event.request)
-            .then(response => {
-                if (response) {
-                    console.log('SW: Sirviendo desde Caché:', event.request.url);
-                    return response;
-                }
-                
-                console.log('SW: Buscando en red:', event.request.url);
-                return fetch(event.request);
-            })
-            .catch(err => {
-                console.error('SW: Error en fetch/caché:', err);
-            })
+            .then(response => response || fetch(event.request))
+            .catch(err => console.error('SW: Error en fetch/caché:', err))
     );
 });
 
-// SYNC: Sincronización automática en segundo plano al recuperar conexión
+// SYNC: para la Sincronización automática hacia Cloud Firestore
 self.addEventListener('sync', event => {
-    console.log('[SW] Evento Sync disparado:', event.tag);
+    console.log('[SW-Sync] Evento sync recibido:', event.tag);
 
     if (event.tag === 'sync-posts-tag') {
-        event.waitUntil(vaciarColaSync());
+        event.waitUntil(sincronizarPostsConFirestore());
     }
 });
 
-async function vaciarColaSync() {
+async function sincronizarPostsConFirestore() {
     const db = await idb.openDB('devconnect-db', 2);
     const pendientes = await db.getAll('sync-posts');
 
-    console.log(`[SW] Procesando ${pendientes.length} registro(s) pendientes en sync-posts...`);
+    console.log(`[SW-Sync] Registros en cola sync-posts: ${pendientes.length}`);
 
     for (const post of pendientes) {
         try {
-            const response = await fetch(FIRESTORE_ENDPOINT, {
+            const response = await fetch(FIRESTORE_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -113,13 +88,13 @@ async function vaciarColaSync() {
                 const tx = db.transaction('sync-posts', 'readwrite');
                 await tx.objectStore('sync-posts').delete(post.id);
                 await tx.done;
-                console.log('[SW] Registro enviado a Firestore y eliminado de sync-posts:', post.id);
+                console.log('[SW-Sync] Post enviado a Cloud Firestore y eliminado de sync-posts:', post.id);
             }
         } catch (error) {
-            console.error('[SW] Error al sincronizar registro, se reintentará luego:', error);
+            console.error('[SW-Sync] Error al transmitir registro, se reintentará:', error);
             throw error;
         }
     }
 
-    console.log('[SW] Vaciado exitoso de la cola sync-posts.');
+    console.log('[SW-Sync] Sincronización completada.');
 }

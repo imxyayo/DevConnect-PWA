@@ -1,4 +1,3 @@
-// Registro del Service Worker
 if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js')
         .then(reg => console.log('¡Éxito! Service Worker registrado correctamente.', reg))
@@ -11,8 +10,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const btnFab = document.getElementById('btn-fab');
     const btnCerrar = document.getElementById('btn-cerrar-modal');
     const btnCancelar = document.getElementById('btn-cancelar-modal');
+    const btnSync = document.getElementById('btn-sync');
 
-    // Abrir y cerrar modal
     const abrirModal = () => {
         modal.classList.remove('hidden');
         modal.classList.add('flex');
@@ -26,7 +25,22 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnCerrar) btnCerrar.addEventListener('click', cerrarModal);
     if (btnCancelar) btnCancelar.addEventListener('click', cerrarModal);
 
-    // 1. Cargar respaldo local desde IndexedDB (instantáneo y 100% offline)
+    // Botón manual de sincronización en el Header
+    if (btnSync) {
+        btnSync.addEventListener('click', async () => {
+            if (!navigator.onLine) {
+                alert('Sigues sin conexión a internet. Conéctate para sincronizar.');
+                return;
+            }
+            if ('serviceWorker' in navigator && 'SyncManager' in window) {
+                const registration = await navigator.serviceWorker.ready;
+                await registration.sync.register('sync-posts-tag');
+                console.log('[App] Sincronización manual disparada desde el Header.');
+            }
+        });
+    }
+
+    // 1. Cargar respaldo local desde IndexedDB
     cargarYRenderizarPosts();
 
     // 2. Activar escucha en TIEMPO REAL desde Cloud Firestore
@@ -42,27 +56,31 @@ document.addEventListener('DOMContentLoaded', () => {
             const textoInput = document.getElementById('input-contenido').value;
             if (!textoInput.trim()) return;
 
+            const hayInternet = navigator.onLine;
+
             const nuevoPost = {
                 id: Date.now().toString(),
                 autor: 'Jair Prieto',
                 contenido: textoInput.trim(),
-                fecha: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                fecha: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                pendiente: !hayInternet // Marca si se creó sin conexión
             };
 
-            // Guardamos en IndexedDB (Respaldo local offline)
+            // Guardamos en IndexedDB / Respaldo local offline
             await guardarPost(nuevoPost);
 
-            // Limpiamos el formulario, cerramos modal y actualizamos pantalla local
+            // Limpiamos formulario, cerramos modal y actualizamos pantalla
             formulario.reset();
             cerrarModal();
             await cargarYRenderizarPosts();
 
-            // Si hay internet, guardamos directo en Cloud Firestore; si no, usamos Background Sync
-            if (navigator.onLine && typeof dbFirestore !== 'undefined') {
+            if (hayInternet && typeof dbFirestore !== 'undefined') {
                 try {
                     await guardarPostEnFirebase(nuevoPost);
                 } catch (err) {
-                    console.warn('[Firestore] Falló el envío directo, enviando a cola sync-posts...');
+                    nuevoPost.pendiente = true;
+                    await guardarPost(nuevoPost);
+                    await cargarYRenderizarPosts();
                     await registrarBackgroundSync(nuevoPost);
                 }
             } else {
@@ -88,9 +106,8 @@ async function registrarBackgroundSync(post) {
     }
 }
 
-// ============================================================================
+
 // OPERACIONES EN CLOUD FIRESTORE (REMOTO)
-// ============================================================================
 
 async function guardarPostEnFirebase(post) {
     try {
@@ -127,7 +144,8 @@ function escucharPostsEnTiempoReal() {
                     autor: data.autor || 'Usuario',
                     contenido: data.contenido || '',
                     fecha: horaFormateada,
-                    esRemoto: true
+                    esRemoto: true,
+                    pendiente: false
                 });
             });
 
@@ -139,9 +157,7 @@ function escucharPostsEnTiempoReal() {
         });
 }
 
-// ============================================================================
 // RENDERIZADO CSR Y PERSISTENCIA LOCAL (INDEXEDDB)
-// ============================================================================
 
 function renderizarFeed(posts) {
     const feedContainer = document.getElementById('feed');
@@ -155,12 +171,17 @@ function renderizarFeed(posts) {
     }
 
     posts.forEach(post => {
+        const insigniaPendiente = post.pendiente
+            ? `<span class="ml-2 px-2 py-0.5 text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300 rounded-full"><i class="fa-solid fa-clock mr-1"></i>Pendiente de red</span>`
+            : '';
+
         feedContainer.innerHTML += `
             <article class="bg-white p-4 rounded-lg shadow mb-4 flex justify-between items-start">
                 <div>
-                    <div class="flex items-center mb-1">
+                    <div class="flex items-center flex-wrap mb-1">
                         <span class="font-bold text-gray-800 text-sm mr-2">${post.autor}</span>
                         <span class="text-xs text-gray-400">${post.fecha}</span>
+                        ${insigniaPendiente}
                     </div>
                     <p class="text-gray-700 text-sm">${post.contenido}</p>
                 </div>
