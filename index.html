@@ -5,20 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DevConnect - Red Social</title>
 
-    <!-- Configuración para PWA -->
     <link rel="manifest" href="./manifest.json">
     <meta name="theme-color" content="#2563eb">
 
-    <!-- Ícono para pestañas del navegador -->
     <link rel="icon" type="image/png" sizes="192x192" href="./images/icon-192x192.png">
     <link rel="apple-touch-icon" href="./images/icon-192x192.png">
 
     <!-- SDK de Firebase App (Obligatorio) -->
-<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
 
-<!-- SDK de Cloud Firestore (Base de datos) -->
-<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
-
+    <!-- SDK de Cloud Firestore (Base de datos) -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
 
     <!-- Librería idb ligera -->
     <script src="https://cdn.jsdelivr.net/npm/idb@7/build/umd.js"></script>
@@ -31,25 +28,37 @@
 
 <body class="bg-gray-100 h-screen flex flex-col font-sans">
 
-    <!-- Header / Top App Bar -->
     <header class="bg-blue-600 text-white p-4 shadow-md sticky top-0 z-10 flex justify-between items-center">
         <h1 class="text-xl font-bold"><i class="fa-solid fa-code"></i> DevConnect</h1>
-        <button id="btn-sync" class="hover:text-blue-200">
-            <i class="fa-solid fa-rotate"></i>
+        <button id="btn-sync" class="hover:text-blue-200 transition" title="Recargar y sincronizar">
+            <i id="icono-sync" class="fa-solid fa-rotate"></i>
         </button>
     </header>
 
-    <!-- Área Principal de Contenido (Scrollable) -->
+    <div id="contenedor-busqueda" class="bg-white border-b border-gray-200 px-4 py-2.5 hidden shadow-sm sticky top-[60px] z-10">
+        <div class="relative flex items-center max-w-2xl mx-auto">
+            <i class="fa-solid fa-magnifying-glass text-gray-400 absolute left-3 text-sm"></i>
+            <input 
+                type="text" 
+                id="input-busqueda" 
+                placeholder="Buscar por contenido o autor..." 
+                autocomplete="off"
+                class="w-full bg-gray-100 border border-gray-300 rounded-full pl-9 pr-9 py-1.5 text-sm focus:outline-none focus:border-blue-600 focus:bg-white transition"
+            >
+            <button type="button" id="btn-limpiar-busqueda" class="text-gray-400 hover:text-gray-600 absolute right-3 hidden" title="Limpiar búsqueda">
+                <i class="fa-solid fa-circle-xmark"></i>
+            </button>
+        </div>
+    </div>
+
     <main class="flex-1 overflow-y-auto p-4 pb-20" id="feed">
         <!-- Las publicaciones se renderizan dinámicamente aquí -->
     </main>
 
-    <!-- Botón Flotante para nueva publicación (FAB) -->
     <button id="btn-fab" class="fixed bottom-20 right-4 bg-blue-600 text-white w-14 h-14 rounded-full shadow-lg text-2xl flex items-center justify-center hover:bg-blue-700 transition">
         <i class="fa-solid fa-pen"></i>
     </button>
 
-    <!-- Modal para Capturar Nuevos Datos -->
     <div id="modal-post" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-50 p-4">
         <div class="bg-white rounded-lg shadow-xl w-full max-w-md p-5">
             <div class="flex justify-between items-center mb-3">
@@ -66,28 +75,55 @@
         </div>
     </div>
 
-    <!-- Barra de Navegación Inferior (Bottom Navigation) -->
+    <div id="modal-perfil" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-50 p-4">
+        <div class="bg-white rounded-lg shadow-xl w-full max-w-md p-5">
+            <div class="flex justify-between items-center mb-4 border-b pb-2">
+                <h2 class="text-lg font-bold text-gray-800">
+                    <i class="fa-solid fa-user-circle text-blue-600 mr-1"></i> Perfil de Usuario
+                </h2>
+                <button type="button" id="btn-cerrar-perfil" class="text-gray-500 hover:text-gray-700 text-2xl leading-none">&times;</button>
+            </div>
+            <form id="form-perfil">
+                <div class="mb-3">
+                    <label for="perfil-nombre" class="block text-xs font-semibold text-gray-600 mb-1">Nombre completo</label>
+                    <input type="text" id="perfil-nombre" required placeholder="Ej. Jair Prieto" class="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:outline-none focus:border-blue-600">
+                </div>
+                <div class="mb-3">
+                    <label for="perfil-rol" class="block text-xs font-semibold text-gray-600 mb-1">Rol / Especialidad</label>
+                    <input type="text" id="perfil-rol" required placeholder="Ej. Desarrollador Web & PWA" class="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:outline-none focus:border-blue-600">
+                </div>
+                <div class="mb-4">
+                    <label for="perfil-bio" class="block text-xs font-semibold text-gray-600 mb-1">Biografía</label>
+                    <textarea id="perfil-bio" rows="3" placeholder="Escribe una breve descripción sobre ti..." class="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:outline-none focus:border-blue-600"></textarea>
+                </div>
+                <div class="flex justify-end gap-2">
+                    <button type="button" id="btn-cancelar-perfil" class="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancelar</button>
+                    <button type="submit" class="px-4 py-2 text-sm bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700">Guardar Perfil</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <nav class="bg-white border-t border-gray-200 fixed bottom-0 w-full flex justify-around p-3 text-gray-500 pb-safe">
-        <a href="#" class="flex flex-col items-center text-blue-600">
+        <a href="#" id="nav-inicio" class="flex flex-col items-center text-blue-600">
             <i class="fa-solid fa-house text-xl mb-1"></i>
             <span class="text-[10px]">Inicio</span>
         </a>
-        <a href="#" class="flex flex-col items-center hover:text-blue-600 transition">
+        <a href="#" id="nav-buscar" class="flex flex-col items-center hover:text-blue-600 transition">
             <i class="fa-solid fa-magnifying-glass text-xl mb-1"></i>
             <span class="text-[10px]">Buscar</span>
         </a>
-        <a href="#" class="flex flex-col items-center hover:text-blue-600 transition">
+        <a href="#" id="nav-avisos" class="flex flex-col items-center hover:text-blue-600 transition">
             <i class="fa-regular fa-bell text-xl mb-1"></i>
             <span class="text-[10px]">Avisos</span>
         </a>
-        <a href="#" class="flex flex-col items-center hover:text-blue-600 transition">
+        <a href="#" id="nav-perfil" class="flex flex-col items-center hover:text-blue-600 transition">
             <i class="fa-regular fa-user text-xl mb-1"></i>
             <span class="text-[10px]">Perfil</span>
         </a>
     </nav>
 
-    <!-- Scripts de la Base de Datos y Lógica -->
-     <script src="./js/firebase-config.js"></script>
+    <script src="./js/firebase-config.js"></script>
     <script src="./js/db.js"></script>
     <script src="./js/app.js"></script>
 </body>

@@ -1,56 +1,78 @@
 const DB_NAME = 'devconnect-db';
-const DB_VERSION = 2;
-const STORE_NAME = 'posts';
-const SYNC_STORE_NAME = 'sync-posts';
+const DB_VERSION = 3; // Actualizado a versión 3 para dar soporte al almacén 'perfil'
 
-// Inicialización de la Base de Datos
 const dbPromise = idb.openDB(DB_NAME, DB_VERSION, {
     upgrade(db) {
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-            db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('posts')) {
+            db.createObjectStore('posts', { keyPath: 'id' });
         }
-        // Object Store temporal para cola de Background Sync
-        if (!db.objectStoreNames.contains(SYNC_STORE_NAME)) {
-            db.createObjectStore(SYNC_STORE_NAME, { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('sync-posts')) {
+            db.createObjectStore('sync-posts', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('perfil')) {
+            db.createObjectStore('perfil', { keyPath: 'id' });
         }
     }
 });
 
-// C - CREATE / UPDATE: Guardar un post en IndexedDB
+// =========================================================================
+// ALMACÉN: posts (Caché local del feed)
+// =========================================================================
 async function guardarPost(post) {
     const db = await dbPromise;
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    await tx.objectStore(STORE_NAME).put(post);
-    await tx.done;
-    console.log('[DB] Post guardado en IndexedDB:', post.id);
+    return db.put('posts', post);
 }
 
-// R - READ: Obtener todos los posts guardados
 async function obtenerPosts() {
     const db = await dbPromise;
-    return await db.getAll(STORE_NAME);
+    return db.getAll('posts');
 }
 
-// D - DELETE: Eliminar un post por su ID
 async function eliminarPost(id) {
     const db = await dbPromise;
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    await tx.objectStore(STORE_NAME).delete(id);
-    await tx.done;
-    console.log('[DB] Post eliminado de IndexedDB:', id);
+    const tx = db.transaction(['posts', 'sync-posts'], 'readwrite');
+    await Promise.all([
+        tx.objectStore('posts').delete(id),
+        tx.objectStore('sync-posts').delete(id),
+        tx.done
+    ]);
 }
 
-// Guardar un post pendiente en la cola de sincronización temporal
+// =========================================================================
+// ALMACÉN: sync-posts (Cola de sincronización Background Sync)
+// =========================================================================
 async function guardarPostEnColaSync(post) {
     const db = await dbPromise;
-    const tx = db.transaction(SYNC_STORE_NAME, 'readwrite');
-    await tx.objectStore(SYNC_STORE_NAME).put(post);
-    await tx.done;
-    console.log('[DB] Post encolado en sync-posts:', post.id);
+    return db.put('sync-posts', post);
 }
 
-// Permitir ejecución manual desde consola
-window.guardarPost = guardarPost;
-window.obtenerPosts = obtenerPosts;
-window.eliminarPost = eliminarPost;
-window.guardarPostEnColaSync = guardarPostEnColaSync;
+async function obtenerPostsColaSync() {
+    const db = await dbPromise;
+    return db.getAll('sync-posts');
+}
+
+async function eliminarPostColaSync(id) {
+    const db = await dbPromise;
+    return db.delete('sync-posts', id);
+}
+
+// =========================================================================
+// ALMACÉN: perfil (Persistencia local del usuario activo)
+// =========================================================================
+async function guardarPerfilLocal(datosPerfil) {
+    const db = await dbPromise;
+    const registro = {
+        id: 'usuario_activo',
+        nombre: datosPerfil.nombre || '',
+        rol: datosPerfil.rol || '',
+        bio: datosPerfil.bio || '',
+        actualizadoEn: new Date().toISOString()
+    };
+    await db.put('perfil', registro);
+    return registro;
+}
+
+async function obtenerPerfilLocal() {
+    const db = await dbPromise;
+    return db.get('perfil', 'usuario_activo');
+}
